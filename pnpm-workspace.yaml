@@ -1,0 +1,11 @@
+pmOnFail: ignore
+
+ignoredBuiltDependencies:
+  - protobufjs
+
+minimumReleaseAgeExclude:
+  - '@next/*'
+  - next
+
+allowBuilds:
+  protobufjs: true
