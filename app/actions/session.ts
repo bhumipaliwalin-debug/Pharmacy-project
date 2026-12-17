@@ -39,42 +39,43 @@ export async function loginCashier(cashierId: number, password?: string): Promis
 }
 
 /**
- * Generates a 6-digit OTP for the given cashier and stores it in the database.
- * The OTP is only returned to the client when DEMO_OTP_ENABLED=true is set
- * server-side. In production (flag unset) the code is never exposed — it would
- * be delivered via SMS/email in a real integration.
+ * Generates a 6-digit OTP for the given cashier name and stores it in the
+ * database. Matches cashiers case-insensitively. The OTP is only returned to
+ * the client when DEMO_OTP_ENABLED=true is set server-side. In production
+ * (flag unset) the code is never exposed — it would be delivered via SMS/email
+ * in a real integration.
  */
-export async function sendOtp(cashierId: number): Promise<Result> {
+export async function sendOtp(cashierName: string): Promise<Result> {
   const demoEnabled = process.env.DEMO_OTP_ENABLED === 'true'
   if (!demoEnabled) {
     return { ok: false, error: 'Demo OTP is not enabled on the server.' }
   }
 
-  if (!Number.isInteger(cashierId)) {
-    return { ok: false, error: 'Select a user.' }
+  if (!cashierName || !cashierName.trim()) {
+    return { ok: false, error: 'Enter your name.' }
   }
 
   try {
-    const rows = await query<{ id: number; name: string; is_active: boolean }>(
-      `SELECT id, name, is_active FROM users_cashiers WHERE id = $1`,
-      [cashierId],
+    const rows = await query<{ id: number; name: string; role: string; is_active: boolean }>(
+      `SELECT id, name, role, is_active FROM users_cashiers
+       WHERE lower(trim(name)) = lower(trim($1)) AND is_active = true`,
+      [cashierName],
     )
     const user = rows[0]
-    if (!user) return { ok: false, error: 'User not found.' }
-    if (!user.is_active) return { ok: false, error: 'User is not active.' }
+    if (!user) return { ok: false, error: 'Staff member not found or not active.' }
 
     // Expire any existing unused OTPs for this cashier (single-use per code)
     await query('UPDATE pos_otp_codes SET used = true WHERE cashier_id = $1 AND used = false', [
-      cashierId,
+      user.id,
     ])
 
     const code = Math.floor(100000 + Math.random() * 900000).toString()
     await query(
       `INSERT INTO pos_otp_codes (cashier_id, code, expires_at) VALUES ($1, $2, now() + interval '10 minutes')`,
-      [cashierId, code],
+      [user.id, code],
     )
 
-    return { ok: true, code, name: user.name }
+    return { ok: true, code, name: user.name, role: user.role }
   } catch (err: unknown) {
     return { ok: false, error: err instanceof Error ? err.message : 'Failed to send code' }
   }
@@ -82,29 +83,31 @@ export async function sendOtp(cashierId: number): Promise<Result> {
 
 /**
  * Verifies a 6-digit OTP, marks it single-use, and creates a POS session for
- * the cashier. Accepts only active cashiers. Expired or already-used codes are
- * rejected.
+ * the cashier. Matches cashiers case-insensitively. Accepts only active
+ * cashiers. Expired or already-used codes are rejected.
  */
-export async function verifyOtp(cashierId: number, code: string): Promise<Result> {
-  if (!Number.isInteger(cashierId)) return { ok: false, error: 'Select a user.' }
+export async function verifyOtp(cashierName: string, code: string): Promise<Result> {
+  if (!cashierName || !cashierName.trim()) {
+    return { ok: false, error: 'Enter your name.' }
+  }
   if (!code || code.length !== 6 || !/^\d{6}$/.test(code)) {
     return { ok: false, error: 'Enter a 6-digit code.' }
   }
 
   try {
     const userRows = await query<{ id: number; name: string; role: string; is_active: boolean }>(
-      `SELECT id, name, role, is_active FROM users_cashiers WHERE id = $1`,
-      [cashierId],
+      `SELECT id, name, role, is_active FROM users_cashiers
+       WHERE lower(trim(name)) = lower(trim($1)) AND is_active = true`,
+      [cashierName],
     )
     const user = userRows[0]
-    if (!user) return { ok: false, error: 'User not found.' }
-    if (!user.is_active) return { ok: false, error: 'User is not active.' }
+    if (!user) return { ok: false, error: 'Staff member not found or not active.' }
 
     const otpRows = await query<{ id: number; used: boolean; expires_at: Date }>(
       `SELECT id, used, expires_at FROM pos_otp_codes
        WHERE cashier_id = $1 AND code = $2 AND used = false AND expires_at > now()
        ORDER BY created_at DESC LIMIT 1`,
-      [cashierId, code],
+      [user.id, code],
     )
     const otp = otpRows[0]
     if (!otp) return { ok: false, error: 'Invalid or expired code.' }

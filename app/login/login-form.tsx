@@ -9,7 +9,7 @@ import { Field, inputClass, PosButton } from '@/components/pos-ui'
 
 type Cashier = { id: number; name: string; role: string }
 
-type Mode = 'select' | 'otp'
+type Mode = 'name' | 'otp'
 
 export function CashierLoginForm({
   cashiers,
@@ -22,47 +22,51 @@ export function CashierLoginForm({
   onClose?: () => void
   onSwitched?: (name: string) => void
 }) {
-  const [cashierId, setCashierId] = useState<number | null>(null)
+  const [cashierName, setCashierName] = useState('')
   const [otp, setOtp] = useState('')
-  const [mode, setMode] = useState<Mode>('select')
+  const [mode, setMode] = useState<Mode>('name')
   const [displayedCode, setDisplayedCode] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
   const [pending, startTransition] = useTransition()
   const [demoEnabled, setDemoEnabled] = useState(false)
-  const cashierRef = useRef<HTMLSelectElement>(null)
+  const nameRef = useRef<HTMLInputElement>(null)
   const otpRef = useRef<HTMLInputElement>(null)
   const router = useRouter()
 
-  const targetUser = cashiers.find((c) => c.id === cashierId)
+  // Match entered name against authorized cashiers (case-insensitive)
+  const matchedCashier = cashiers.find(
+    (c) => c.name.toLowerCase() === cashierName.trim().toLowerCase(),
+  )
 
   useEffect(() => {
-    // Detect demo mode by attempting a lightweight server check is not
-    // available client-side; instead we infer from env exposure via a
-    // server-rendered attribute. For simplicity, assume demo mode is on
-    // when DEMO_OTP_ENABLED=true is set (the sendOtp action will confirm).
     setDemoEnabled(true)
   }, [])
 
   const handleSendOtp = async () => {
-    if (!cashierId) {
-      setError('Select a user.')
+    if (!cashierName.trim()) {
+      setError('Enter your name.')
+      return
+    }
+    if (!matchedCashier) {
+      setError('Staff member not found or not active.')
+      requestAnimationFrame(() => nameRef.current?.focus())
       return
     }
     setError('')
     setSuccess('')
     setDisplayedCode(null)
     await startTransition(async () => {
-      const res = await sendOtp(cashierId)
+      const res = await sendOtp(cashierName.trim())
       if (!res.ok) {
         setError(res.error)
-        requestAnimationFrame(() => cashierRef.current?.focus())
+        requestAnimationFrame(() => nameRef.current?.focus())
         return
       }
       if (res.code) {
         setDisplayedCode(res.code)
         setMode('otp')
-        setSuccess(`6-digit code generated for ${targetUser?.name}.`)
+        setSuccess(`6-digit code generated for ${res.name}.`)
         requestAnimationFrame(() => otpRef.current?.focus())
       } else {
         setError('Code sent (demo mode off — check your phone/SMS).')
@@ -74,8 +78,8 @@ export function CashierLoginForm({
 
   const handleVerifyOtp = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (!cashierId) {
-      setError('Select a user.')
+    if (!cashierName.trim()) {
+      setError('Enter your name.')
       return
     }
     const formData = new FormData(e.currentTarget)
@@ -86,7 +90,7 @@ export function CashierLoginForm({
     }
     setError('')
     await startTransition(async () => {
-      const res = await verifyOtp(cashierId, code)
+      const res = await verifyOtp(cashierName.trim(), code)
       if (!res.ok) {
         setError(res.error)
         setOtp('')
@@ -96,8 +100,8 @@ export function CashierLoginForm({
       setSuccess(`Signed in as ${res.name}.`)
       setOtp('')
       setDisplayedCode(null)
-      setMode('select')
-      setCashierId(null)
+      setMode('name')
+      setCashierName('')
       if (onSwitched) onSwitched(res.name ?? '')
       router.push('/')
       router.refresh()
@@ -110,12 +114,6 @@ export function CashierLoginForm({
     router.refresh()
   }
 
-  // Auto-redirect if already logged in (handled by middleware too, but this
-  // covers client-side navigation cases).
-  useEffect(() => {
-    // No client-side session check available; middleware handles redirects.
-  }, [])
-
   return (
     <div className="min-h-dvh bg-[#F1F5F9] flex items-center justify-center p-6">
       <div className="w-full max-w-md">
@@ -127,33 +125,35 @@ export function CashierLoginForm({
             </div>
             <h2 className="text-2xl font-bold text-slate-900">Pharmacy POS</h2>
             <p className="text-slate-600 text-sm mt-2">
-              Select a staff member and verify with the demo code to sign in.
+              Enter your name and verify with the demo code to sign in.
             </p>
           </div>
 
-          {mode === 'select' ? (
+          {mode === 'name' ? (
             <>
-              <Field label="Staff user" htmlFor="login-cashier">
-                <select
-                  id="login-cashier"
-                  ref={cashierRef}
+              <Field label="Staff name" htmlFor="login-name">
+                <input
+                  id="login-name"
+                  ref={nameRef}
                   className={inputClass}
-                  value={cashierId ?? ''}
+                  value={cashierName}
                   onChange={(e) => {
-                    setCashierId(Number(e.target.value))
+                    setCashierName(e.target.value)
                     setError('')
                     setSuccess('')
                   }}
                   autoFocus
-                >
-                  <option value="">-- Select cashier --</option>
-                  {cashiers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({formatRoleLabel(c.role)})
-                    </option>
-                  ))}
-                </select>
+                  placeholder="e.g. Megh, Bhumi, Zeel"
+                />
               </Field>
+
+              {matchedCashier ? (
+                <div className="flex items-center justify-between rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs mt-2">
+                  <span className="flex items-center gap-1.5 font-semibold text-slate-800">
+                    {matchedCashier.name} &middot; {formatRoleLabel(matchedCashier.role)}
+                  </span>
+                </div>
+              ) : null}
 
               <div className="flex gap-2 pt-4">
                 {!forced && onClose ? (
@@ -164,7 +164,7 @@ export function CashierLoginForm({
                 <PosButton
                   type="button"
                   onClick={handleSendOtp}
-                  disabled={pending || !cashierId}
+                  disabled={pending || !cashierName.trim() || !matchedCashier}
                 >
                   {pending ? 'Generating...' : 'Send demo code'}
                 </PosButton>
@@ -197,7 +197,7 @@ export function CashierLoginForm({
             <>
               <div className="text-center mb-6">
                 <p className="text-slate-600 text-sm">
-                  Enter the 6-digit code for <span className="font-semibold text-slate-900">{targetUser?.name}</span>
+                  Enter the 6-digit code for <span className="font-semibold text-slate-900">{matchedCashier?.name}</span>
                 </p>
                 {displayedCode && (
                   <p className="text-xs text-amber-600 mt-1">
@@ -237,10 +237,10 @@ export function CashierLoginForm({
 
                 <button
                   type="button"
-                  onClick={() => setMode('select')}
+                  onClick={() => setMode('name')}
                   className="text-xs text-slate-500 hover:text-slate-800 underline mt-1"
                 >
-                  Choose a different cashier
+                  Enter a different name
                 </button>
               </form>
             </>
