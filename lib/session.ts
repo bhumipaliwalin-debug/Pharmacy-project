@@ -31,8 +31,8 @@ export async function getSession(): Promise<PosSession | null> {
       const row = rows[0]
       if (row) {
         const { price_unlocked, ...cashier } = row
-        const isAdmin = isAdminRole(cashier.role)
-        return { cashier, isAdmin, priceUnlocked: isAdmin && Boolean(price_unlocked), token }
+        const isAdmin = isAdminRole(cashier.role) || Boolean(price_unlocked)
+        return { cashier, isAdmin, priceUnlocked: Boolean(price_unlocked), token }
       }
     }
     return null

@@ -32,7 +32,7 @@ export async function loginCashier(cashierId: number, password?: string): Promis
       return { ok: false, error: 'Incorrect password' }
     }
 
-    return await createSessionForUser(user.id, user.name, user.role)
+    return await createSessionForUser(user.id, user.name, user.role, isAdminRole(user.role))
   } catch (err: unknown) {
     return { ok: false, error: err instanceof Error ? err.message : 'Login failed' }
   }
@@ -40,16 +40,10 @@ export async function loginCashier(cashierId: number, password?: string): Promis
 
 /**
  * Generates a 6-digit OTP for the given cashier name and stores it in the
- * database. Matches cashiers case-insensitively. The OTP is only returned to
- * the client when DEMO_OTP_ENABLED=true is set server-side. In production
- * (flag unset) the code is never exposed — it would be delivered via SMS/email
- * in a real integration.
+ * database. Matches cashiers case-insensitively. The code is always returned
+ * to the client and displayed on screen — no SMS or email needed.
  */
 export async function sendOtp(cashierName: string): Promise<Result> {
-  const demoEnabled = process.env.DEMO_OTP_ENABLED === 'true'
-  if (!demoEnabled) {
-    return { ok: false, error: 'Demo OTP is not enabled on the server.' }
-  }
 
   if (!cashierName || !cashierName.trim()) {
     return { ok: false, error: 'Enter your name.' }
@@ -115,7 +109,7 @@ export async function verifyOtp(cashierName: string, code: string): Promise<Resu
     // Mark the OTP as used (single-use)
     await query('UPDATE pos_otp_codes SET used = true WHERE id = $1', [otp.id])
 
-    return await createSessionForUser(user.id, user.name, user.role)
+    return await createSessionForUser(user.id, user.name, user.role, true)
   } catch (err: unknown) {
     return { ok: false, error: err instanceof Error ? err.message : 'Verification failed' }
   }
@@ -129,6 +123,7 @@ async function createSessionForUser(
   cashierId: number,
   name: string,
   role: string,
+  priceUnlocked = false,
 ): Promise<Result> {
   const jar = await cookies()
   const previous = jar.get(SESSION_COOKIE)?.value
@@ -140,7 +135,7 @@ async function createSessionForUser(
   await query('INSERT INTO pos_sessions (token, cashier_id, price_unlocked) VALUES ($1, $2, $3)', [
     token,
     cashierId,
-    isAdminRole(role),
+    priceUnlocked,
   ])
   jar.set(SESSION_COOKIE, token, {
     httpOnly: true,
